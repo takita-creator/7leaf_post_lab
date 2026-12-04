@@ -1,0 +1,39 @@
+name: Instagram自動投稿
+
+on:
+  workflow_dispatch:
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instagramに投稿する
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: "17841419539567530"
+          API: "https://graph.facebook.com/v27.0"
+          PAGES_URL: "https://takita-creator.github.io/7leaf_post_lab"
+        run: |
+          set -euo pipefail
+          IMAGE=$(jq -r '.image' post.json)
+          CAPTION=$(jq -r '.caption' post.json)
+          echo "画像: $PAGES_URL/$IMAGE"
+
+          RES=$(curl -sS -X POST "$API/$IG_USER_ID/media" \
+            --data-urlencode "image_url=$PAGES_URL/$IMAGE" \
+            --data-urlencode "caption=$CAPTION" \
+            --data-urlencode "access_token=$IG_ACCESS_TOKEN")
+          CREATION_ID=$(echo "$RES" | jq -r '.id // empty')
+          if [ -z "$CREATION_ID" ]; then echo "準備に失敗: $RES"; exit 1; fi
+          echo "準備OK: $CREATION_ID"
+
+          sleep 10
+
+          RES2=$(curl -sS -X POST "$API/$IG_USER_ID/media_publish" \
+            --data-urlencode "creation_id=$CREATION_ID" \
+            --data-urlencode "access_token=$IG_ACCESS_TOKEN")
+          POST_ID=$(echo "$RES2" | jq -r '.id // empty')
+          if [ -z "$POST_ID" ]; then echo "公開に失敗: $RES2"; exit 1; fi
+          echo "投稿できました: $POST_ID"
