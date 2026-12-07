@@ -16,9 +16,19 @@ jobs:
           PAGES_URL: "https://takita-creator.github.io/7leaf_post_lab"
         run: |
           set -euo pipefail
-          IMAGE=$(jq -r '.image' post.json)
-          CAPTION=$(jq -r '.caption' post.json)
+          TODAY=$(TZ=Asia/Tokyo date +%F)
+          echo "今日（日本時間）: $TODAY"
+
+          ENTRY=$(jq -c --arg d "$TODAY" '[.[] | select(.date == $d)][0] // empty' posts.json)
+          if [ -z "$ENTRY" ]; then
+            echo "今日の投稿予定はありません。何もせずに終わります。"
+            exit 0
+          fi
+
+          IMAGE=$(echo "$ENTRY" | jq -r '.image')
+          CAPTION=$(echo "$ENTRY" | jq -r '.caption')
           echo "画像: $PAGES_URL/$IMAGE"
+          echo "本文: $CAPTION"
 
           RES=$(curl -sS -X POST "$API/$IG_USER_ID/media" \
             --data-urlencode "image_url=$PAGES_URL/$IMAGE" \
