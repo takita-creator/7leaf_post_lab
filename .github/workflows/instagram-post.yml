@@ -1,48 +1,61 @@
-name: Instagram自動投稿
+# Instagram 予約投稿（GitHub Actions 用）
+#
+# 7leaf_post_lab リポジトリの .github/workflows/instagram-post.yml に置く。
+# cron-job.org が時間帯ごとに、次の API で起動する（slot に時間帯を入れる）:
+#   POST https://api.github.com/repos/takita-creator/7leaf_post_lab/actions/workflows/instagram-post.yml/dispatches
+#   本文: {"ref": "main", "inputs": {"slot": "19:00"}}
+#
+# 必要な GitHub Secrets: IG_ACCESS_TOKEN, FB_APP_ID, FB_APP_SECRET
+# リポジトリに必要なファイル: execution/publish_instagram_post.py, execution/check_token.py, posts.json, 画像
+
+name: Instagram予約投稿
 
 on:
   workflow_dispatch:
+    inputs:
+      slot:
+        description: "時間帯（HH:MM、日本時間）"
+        required: true
+      date:
+        description: "日付 YYYY-MM-DD（空なら今日・日本時間。やり直し用）"
+        required: false
+        default: ""
+
+# 同時に2つ動いて二重投稿にならないよう、1本ずつ順番に動かす
+concurrency:
+  group: instagram-post
+  cancel-in-progress: false
+
 jobs:
   post:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+      FB_APP_ID: ${{ secrets.FB_APP_ID }}
+      FB_APP_SECRET: ${{ secrets.FB_APP_SECRET }}
+      IG_USER_ID: "17841419539567530"
+      IG_API_BASE: "https://graph.facebook.com/v27.0"
+      IG_IMAGE_BASE_URL: "https://takita-creator.github.io/7leaf_post_lab"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instagramに投稿する
-        env:
-          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
-          IG_USER_ID: "17841419539567530"
-          API: "https://graph.facebook.com/v27.0"
-          PAGES_URL: "https://takita-creator.github.io/7leaf_post_lab"
+      - name: トークンを確認する
         run: |
-          set -euo pipefail
-          TODAY=$(TZ=Asia/Tokyo date +%F)
-          echo "今日（日本時間）: $TODAY"
-
-          ENTRY=$(jq -c --arg d "$TODAY" '[.[] | select(.date == $d)][0] // empty' posts.json)
-          if [ -z "$ENTRY" ]; then
-            echo "今日の投稿予定はありません。何もせずに終わります。"
+          set +e
+          python3 execution/check_token.py
+          code=$?
+          if [ "$code" -eq 3 ]; then
+            echo "::warning::トークンの期限が近づいています。投稿は続けます。"
             exit 0
           fi
+          exit "$code"
 
-          IMAGE=$(echo "$ENTRY" | jq -r '.image')
-          CAPTION=$(echo "$ENTRY" | jq -r '.caption')
-          echo "画像: $PAGES_URL/$IMAGE"
-          echo "本文: $CAPTION"
-
-          RES=$(curl -sS -X POST "$API/$IG_USER_ID/media" \
-            --data-urlencode "image_url=$PAGES_URL/$IMAGE" \
-            --data-urlencode "caption=$CAPTION" \
-            --data-urlencode "access_token=$IG_ACCESS_TOKEN")
-          CREATION_ID=$(echo "$RES" | jq -r '.id // empty')
-          if [ -z "$CREATION_ID" ]; then echo "準備に失敗: $RES"; exit 1; fi
-          echo "準備OK: $CREATION_ID"
-
-          sleep 10
-
-          RES2=$(curl -sS -X POST "$API/$IG_USER_ID/media_publish" \
-            --data-urlencode "creation_id=$CREATION_ID" \
-            --data-urlencode "access_token=$IG_ACCESS_TOKEN")
-          POST_ID=$(echo "$RES2" | jq -r '.id // empty')
-          if [ -z "$POST_ID" ]; then echo "公開に失敗: $RES2"; exit 1; fi
-          echo "投稿できました: $POST_ID"
+      - name: 投稿する
+        env:
+          SLOT: ${{ inputs.slot }}
+          DATE: ${{ inputs.date }}
+        run: |
+          args=(--posts-json posts.json --slot "$SLOT")
+          if [ -n "$DATE" ]; then args+=(--date "$DATE"); fi
+          python3 execution/publish_instagram_post.py "${args[@]}"
